@@ -749,7 +749,7 @@ function renderSettings(flash) {
     <section class="card form">
       <button class="btn danger small" id="reset">모든 기록 초기화</button>
     </section>
-    <p class="hint center">단어 ${CARDS.length.toLocaleString()}개 (${levelStats().map(x => x.lv + ' ' + x.total).join(' · ')}) · v2</p>
+    <p class="hint center">단어 ${CARDS.length.toLocaleString()}개 (${levelStats().map(x => x.lv + ' ' + x.total).join(' · ')}) · v3</p>
   </main>
   ${nav('settings')}`;
   bindNav();
