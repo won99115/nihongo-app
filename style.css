@@ -242,3 +242,5 @@ b.ok { color: var(--ok); } b.ng { color: var(--ng); }
 .typebox input.wrong { border-color: var(--ng); background: var(--ng-soft); animation: shake .3s; }
 .preview { text-align: center; color: var(--sub); font-family: var(--maru); font-size: 16px; min-height: 22px; margin: 8px 0 0; }
 .typebox input::placeholder { font-size: 15px; font-family: var(--sans); color: var(--sub); }
+.typebox .row .btn { flex: 1; }
+.hint-ch { font-size: 22px; color: var(--accent-dark); }

@@ -85,32 +85,7 @@ function blankHTML(s, furi, inner = '') {
   return html;
 }
 
-/* 로마자 → 히라가나 (일본어 키보드가 없어도 입력 가능) */
-const ROMA = {a:'あ',i:'い',u:'う',e:'え',o:'お',ka:'か',ki:'き',ku:'く',ke:'け',ko:'こ',sa:'さ',si:'し',shi:'し',su:'す',se:'せ',so:'そ',
-  ta:'た',ti:'ち',chi:'ち',tu:'つ',tsu:'つ',te:'て',to:'と',na:'な',ni:'に',nu:'ぬ',ne:'ね',no:'の',ha:'は',hi:'ひ',hu:'ふ',fu:'ふ',he:'へ',ho:'ほ',
-  ma:'ま',mi:'み',mu:'む',me:'め',mo:'も',ya:'や',yu:'ゆ',yo:'よ',ra:'ら',ri:'り',ru:'る',re:'れ',ro:'ろ',wa:'わ',wo:'を',nn:'ん',"n'":'ん',
-  ga:'が',gi:'ぎ',gu:'ぐ',ge:'げ',go:'ご',za:'ざ',zi:'じ',ji:'じ',zu:'ず',ze:'ぜ',zo:'ぞ',da:'だ',di:'ぢ',du:'づ',de:'で',do:'ど',
-  ba:'ば',bi:'び',bu:'ぶ',be:'べ',bo:'ぼ',pa:'ぱ',pi:'ぴ',pu:'ぷ',pe:'ぺ',po:'ぽ',
-  kya:'きゃ',kyu:'きゅ',kyo:'きょ',sha:'しゃ',shu:'しゅ',sho:'しょ',sya:'しゃ',syu:'しゅ',syo:'しょ',cha:'ちゃ',chu:'ちゅ',cho:'ちょ',tya:'ちゃ',tyu:'ちゅ',tyo:'ちょ',
-  nya:'にゃ',nyu:'にゅ',nyo:'にょ',hya:'ひゃ',hyu:'ひゅ',hyo:'ひょ',mya:'みゃ',myu:'みゅ',myo:'みょ',rya:'りゃ',ryu:'りゅ',ryo:'りょ',
-  gya:'ぎゃ',gyu:'ぎゅ',gyo:'ぎょ',ja:'じゃ',ju:'じゅ',jo:'じょ',jya:'じゃ',jyu:'じゅ',jyo:'じょ',zya:'じゃ',zyu:'じゅ',zyo:'じょ',
-  bya:'びゃ',byu:'びゅ',byo:'びょ',pya:'ぴゃ',pyu:'ぴゅ',pyo:'ぴょ',fa:'ふぁ',fi:'ふぃ',fe:'ふぇ',fo:'ふぉ',
-  xa:'ぁ',xi:'ぃ',xu:'ぅ',xe:'ぇ',xo:'ぉ',la:'ぁ',li:'ぃ',lu:'ぅ',le:'ぇ',lo:'ぉ',xya:'ゃ',xyu:'ゅ',xyo:'ょ',xtu:'っ',ltu:'っ','-':'ー'};
-function romaToKana(src) {
-  let s = src.toLowerCase(), out = '';
-  while (s.length) {
-    if (/^([bcdfghjkmprstvwz])\1/.test(s)) { out += 'っ'; s = s.slice(1); continue; }
-    if (/^n(?![aiueoy'n])/.test(s) && s.length > 1) { out += 'ん'; s = s.slice(1); continue; }
-    let hit = false;
-    for (const len of [3, 2, 1]) {
-      const k = s.slice(0, len);
-      if (ROMA[k]) { out += ROMA[k]; s = s.slice(len); hit = true; break; }
-    }
-    if (!hit) { out += s[0] === 'n' && s.length === 1 ? 'ん' : s[0]; s = s.slice(1); }
-  }
-  return out;
-}
-const normKana = t => toHira(romaToKana(t.trim().replace(/\s+/g, '')));
+const normKana = t => toHira(t.trim().replace(/\s+/g, ''));
 const kanaOf = s => parse(s).map(x => x.r || x.b).join('');
 
 function sentenceHTML(s, { hideTarget = false, furi = true } = {}) {
@@ -525,10 +500,10 @@ function renderStep() {
       <p class="sent">${blankHTML(card.s, furi, showKanji ? esc(targetSurface(card.s)) : '')}</p>
       <p class="hint center">💡 ${esc(card.m)}</p>
       <form class="typebox" id="tform" autocomplete="off">
-        <input id="tin" lang="ja" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="ひらがな (로마자 입력도 OK)">
+        <input id="tin" lang="ja" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="ひらがなで入力">
         <p class="preview" id="tprev">&nbsp;</p>
         <button class="btn primary" type="submit">확인</button>
-        <button class="btn ghost small" type="button" id="tskip">모르겠어요</button>
+        <div class="row"><button class="btn ghost small" type="button" id="thint">💡 힌트</button><button class="btn ghost small" type="button" id="tskip">모르겠어요</button></div>
       </form>`;
     step.answer = ans;
   } else if (step.type === 'speak') {
@@ -544,9 +519,9 @@ function renderStep() {
   $('#quit').onclick = () => { if (confirm('학습을 그만할까요? 지금까지 푼 건 저장돼요.')) renderHome(); };
   const t0 = performance.now();
 
-  const answer = (ok, delay) => {
-    // 직접 입력·말하기는 원래 오래 걸리니 '느림' 판정에서 제외
-    const ms = ['type', 'speak'].includes(step.type) ? 0 : performance.now() - t0;
+  const answer = (ok, delay, hinted) => {
+    // 직접 입력·말하기는 원래 오래 걸리니 '느림' 판정에서 제외. 힌트를 쓰면 '헷갈림'으로 처리
+    const ms = hinted ? SLOW_MS * 2 + 1 : ['type', 'speak'].includes(step.type) ? 0 : performance.now() - t0;
     it.results[step.track] = ok; it.ms[step.track] = ms;
     const last = it.stepIdx >= it.steps.length - 1;
     setTimeout(() => {
@@ -600,18 +575,24 @@ function setupType(card, step, answer) {
   const tin = $('#tin'), prev = $('#tprev');
   const accept = new Set([normKana(step.answer), normKana(card.r)]);
   setTimeout(() => tin.focus(), 100);
-  tin.oninput = () => {
-    const k = normKana(tin.value);
-    prev.textContent = /[a-z]/i.test(tin.value) ? k : '\u00a0';
+  let done = false, hinted = false;
+  // 힌트: 첫 글자만 보여 주고 입력칸에 채워 줌 (힌트를 쓰면 복습 단계는 올라가지 않음)
+  $('#thint').onclick = () => {
+    if (done || hinted) return;
+    hinted = true;
+    const first = [...step.answer][0];
+    prev.innerHTML = `힌트: <b class="hint-ch">${esc(first)}</b>…`;
+    if (!tin.value.startsWith(first)) tin.value = first;
+    $('#thint').disabled = true;
+    tin.focus();
   };
-  let done = false;
   const finish = ok => {
     if (done) return; done = true;
     tin.disabled = true;
     tin.classList.add(ok ? 'right' : 'wrong');
     prev.innerHTML = ok ? '<b class="ok">정답!</b>' : `정답: <b class="ok">${esc(step.answer)}</b>`;
     if (navigator.vibrate) navigator.vibrate(ok ? 15 : [30, 40, 30]);
-    answer(ok, ok ? 600 : 2000);
+    answer(ok, ok ? 600 : 2000, hinted);
   };
   $('#tform').onsubmit = e => { e.preventDefault(); if (tin.value.trim()) finish(accept.has(normKana(tin.value))); };
   $('#tskip').onclick = () => finish(false);
@@ -874,7 +855,7 @@ function renderSettings(flash) {
     <section class="card form">
       <button class="btn danger small" id="reset">모든 기록 초기화</button>
     </section>
-    <p class="hint center">단어 ${CARDS.length.toLocaleString()}개 (${levelStats().map(x => x.lv + ' ' + x.total).join(' · ')}) · v4</p>
+    <p class="hint center">단어 ${CARDS.length.toLocaleString()}개 (${levelStats().map(x => x.lv + ' ' + x.total).join(' · ')}) · v5</p>
   </main>
   ${nav('settings')}`;
   bindNav();
