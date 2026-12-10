@@ -26,7 +26,7 @@ function intervalLabel(days) {
    저장 (localStorage + 영구 저장 요청 + 백업)
    ============================================================ */
 const KEY = 'nihongo-srs-v1';
-const defaultSettings = () => ({ dailyNew: 10, rate: 0.9, speak: true, furi: true, autoplay: true, level: 'auto' });
+const defaultSettings = () => ({ dailyNew: 10, rate: 0.9, speak: true, furi: true, autoplay: true, level: 'auto', typing: true });
 function fresh() {
   return { v: 1, cards: {}, settings: defaultSettings(), log: {}, order: shuffle(CARDS.map(c => c.id)), lastBackup: 0, created: Date.now() };
 }
@@ -74,6 +74,43 @@ function parse(s) {
   return out;
 }
 const surface = s => parse(s).map(x => x.b).join('');
+const targetSurface = s => parse(s).filter(x => x.tg).map(x => x.b).join('');
+const targetKana = s => parse(s).filter(x => x.tg).map(x => x.r || x.b).join('');
+function blankHTML(s, furi, inner = '') {
+  let html = '', done = false;
+  for (const seg of parse(s)) {
+    if (seg.tg) { if (!done) { html += `<span class="blank">${inner || '&emsp;?&emsp;'}</span>`; done = true; } continue; }
+    html += seg.r ? `<ruby>${esc(seg.b)}<rt>${furi ? esc(seg.r) : ''}</rt></ruby>` : esc(seg.b);
+  }
+  return html;
+}
+
+/* 로마자 → 히라가나 (일본어 키보드가 없어도 입력 가능) */
+const ROMA = {a:'あ',i:'い',u:'う',e:'え',o:'お',ka:'か',ki:'き',ku:'く',ke:'け',ko:'こ',sa:'さ',si:'し',shi:'し',su:'す',se:'せ',so:'そ',
+  ta:'た',ti:'ち',chi:'ち',tu:'つ',tsu:'つ',te:'て',to:'と',na:'な',ni:'に',nu:'ぬ',ne:'ね',no:'の',ha:'は',hi:'ひ',hu:'ふ',fu:'ふ',he:'へ',ho:'ほ',
+  ma:'ま',mi:'み',mu:'む',me:'め',mo:'も',ya:'や',yu:'ゆ',yo:'よ',ra:'ら',ri:'り',ru:'る',re:'れ',ro:'ろ',wa:'わ',wo:'を',nn:'ん',"n'":'ん',
+  ga:'が',gi:'ぎ',gu:'ぐ',ge:'げ',go:'ご',za:'ざ',zi:'じ',ji:'じ',zu:'ず',ze:'ぜ',zo:'ぞ',da:'だ',di:'ぢ',du:'づ',de:'で',do:'ど',
+  ba:'ば',bi:'び',bu:'ぶ',be:'べ',bo:'ぼ',pa:'ぱ',pi:'ぴ',pu:'ぷ',pe:'ぺ',po:'ぽ',
+  kya:'きゃ',kyu:'きゅ',kyo:'きょ',sha:'しゃ',shu:'しゅ',sho:'しょ',sya:'しゃ',syu:'しゅ',syo:'しょ',cha:'ちゃ',chu:'ちゅ',cho:'ちょ',tya:'ちゃ',tyu:'ちゅ',tyo:'ちょ',
+  nya:'にゃ',nyu:'にゅ',nyo:'にょ',hya:'ひゃ',hyu:'ひゅ',hyo:'ひょ',mya:'みゃ',myu:'みゅ',myo:'みょ',rya:'りゃ',ryu:'りゅ',ryo:'りょ',
+  gya:'ぎゃ',gyu:'ぎゅ',gyo:'ぎょ',ja:'じゃ',ju:'じゅ',jo:'じょ',jya:'じゃ',jyu:'じゅ',jyo:'じょ',zya:'じゃ',zyu:'じゅ',zyo:'じょ',
+  bya:'びゃ',byu:'びゅ',byo:'びょ',pya:'ぴゃ',pyu:'ぴゅ',pyo:'ぴょ',fa:'ふぁ',fi:'ふぃ',fe:'ふぇ',fo:'ふぉ',
+  xa:'ぁ',xi:'ぃ',xu:'ぅ',xe:'ぇ',xo:'ぉ',la:'ぁ',li:'ぃ',lu:'ぅ',le:'ぇ',lo:'ぉ',xya:'ゃ',xyu:'ゅ',xyo:'ょ',xtu:'っ',ltu:'っ','-':'ー'};
+function romaToKana(src) {
+  let s = src.toLowerCase(), out = '';
+  while (s.length) {
+    if (/^([bcdfghjkmprstvwz])\1/.test(s)) { out += 'っ'; s = s.slice(1); continue; }
+    if (/^n(?![aiueoy'n])/.test(s) && s.length > 1) { out += 'ん'; s = s.slice(1); continue; }
+    let hit = false;
+    for (const len of [3, 2, 1]) {
+      const k = s.slice(0, len);
+      if (ROMA[k]) { out += ROMA[k]; s = s.slice(len); hit = true; break; }
+    }
+    if (!hit) { out += s[0] === 'n' && s.length === 1 ? 'ん' : s[0]; s = s.slice(1); }
+  }
+  return out;
+}
+const normKana = t => toHira(romaToKana(t.trim().replace(/\s+/g, '')));
 const kanaOf = s => parse(s).map(x => x.r || x.b).join('');
 
 function sentenceHTML(s, { hideTarget = false, furi = true } = {}) {
@@ -264,17 +301,36 @@ function cardLevel(id) {
    ============================================================ */
 let S = null; // 현재 세션
 
-function stepTypeFor(track, isNew) {
+// 숙련도가 오를수록 어려운 문제가 섞여 나옴
+//  뜻:   객관식 → (2단계~) 한국어 보고 빈칸 고르기 → (4단계~) 가나로 직접 입력
+//  읽기: 후리가나 고르기 → (3단계~) 히라가나 직접 입력 · 소리 내어 읽기
+function pick(weights) {
+  const total = weights.reduce((a, [, w]) => a + w, 0);
+  let r = Math.random() * total;
+  for (const [t, w] of weights) { if ((r -= w) < 0) return t; }
+  return weights[0][0];
+}
+function stepTypeFor(track, isNew, id) {
   if (isNew) return track === 'm' ? 'meaning' : 'kana';
-  if (track === 'm') return Math.random() < 0.65 ? 'meaning' : 'listen';
-  return canSpeak() && Math.random() < 0.4 ? 'speak' : 'kana';
+  const st = (state.cards[id] && state.cards[id][track].stage) || 0;
+  const typing = state.settings.typing;
+  if (track === 'm') {
+    const w = [['meaning', 4], ['listen', 2]];
+    if (st >= 2) w.push(['cloze', 4]);
+    if (typing && st >= 4) w.push(['type', 3]);   // 한국어 문장만 보고 단어를 직접 입력
+    return pick(w);
+  }
+  const w = [['kana', 4]];
+  if (canSpeak()) w.push(['speak', 2]);
+  if (typing && st >= 3) w.push(['type', 4]);
+  return pick(w);
 }
 
 function buildSession(extraNew = 0) {
   const items = [];
   for (const id of shuffle(state.order)) {
     const tr = dueTracks(id);
-    if (tr.length) items.push({ id, steps: tr.map(t => ({ track: t, type: stepTypeFor(t, false) })), isNew: false });
+    if (tr.length) items.push({ id, steps: tr.map(t => ({ track: t, type: stepTypeFor(t, false, id) })), isNew: false });
   }
   const nNew = extraNew || counts().newToday;
   const news = newPool().slice(0, nNew);
@@ -453,6 +509,28 @@ function renderStep() {
       <p class="q">${badge} 듣고 알맞은 뜻을 고르세요</p>
       <button class="listen" id="play">🔊<span>다시 듣기</span></button>
       <div class="opts">${opts.map(o => `<button class="opt tr" data-ok="${o.id === card.id}">${esc(o.t)}</button>`).join('')}</div>`;
+  } else if (step.type === 'cloze') {
+    const opts = shuffle([card, ...clozeOthers(card)]);
+    body = `
+      <p class="q">${badge} 빈칸에 들어갈 단어는?</p>
+      <p class="ko-sent">${esc(card.t)}</p>
+      <p class="sent">${blankHTML(card.s, furi)}</p>
+      <div class="opts grid">${opts.map(o => `<button class="opt kanji" data-ok="${o.id === card.id}">${esc(targetSurface(o.s) || o.w)}</button>`).join('')}</div>`;
+  } else if (step.type === 'type') {
+    const ans = targetKana(card.s);
+    const showKanji = step.track === 'r' && !card.kana;   // 읽기: 한자를 보여 주고 읽기 입력 / 뜻: 빈칸만 보고 단어 떠올리기
+    body = `
+      <p class="q">${badge} ${showKanji ? '빈칸 한자의 읽는 법을 히라가나로' : '빈칸에 들어갈 말을 히라가나로'}</p>
+      <p class="ko-sent">${esc(card.t)}</p>
+      <p class="sent">${blankHTML(card.s, furi, showKanji ? esc(targetSurface(card.s)) : '')}</p>
+      <p class="hint center">💡 ${esc(card.m)}</p>
+      <form class="typebox" id="tform" autocomplete="off">
+        <input id="tin" lang="ja" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="ひらがな (로마자 입력도 OK)">
+        <p class="preview" id="tprev">&nbsp;</p>
+        <button class="btn primary" type="submit">확인</button>
+        <button class="btn ghost small" type="button" id="tskip">모르겠어요</button>
+      </form>`;
+    step.answer = ans;
   } else if (step.type === 'speak') {
     body = `
       <p class="q">${badge} 소리 내어 읽어 보세요</p>
@@ -466,14 +544,15 @@ function renderStep() {
   $('#quit').onclick = () => { if (confirm('학습을 그만할까요? 지금까지 푼 건 저장돼요.')) renderHome(); };
   const t0 = performance.now();
 
-  const answer = ok => {
-    const ms = performance.now() - t0;
+  const answer = (ok, delay) => {
+    // 직접 입력·말하기는 원래 오래 걸리니 '느림' 판정에서 제외
+    const ms = ['type', 'speak'].includes(step.type) ? 0 : performance.now() - t0;
     it.results[step.track] = ok; it.ms[step.track] = ms;
     const last = it.stepIdx >= it.steps.length - 1;
     setTimeout(() => {
       if (last) finishItem();
       else { it.stepIdx++; renderStep(); }
-    }, ok ? 550 : 1300);
+    }, delay || (ok ? 550 : 1300));
   };
 
   app.querySelectorAll('.opt').forEach(btn => btn.onclick = () => {
@@ -491,6 +570,51 @@ function renderStep() {
     setTimeout(() => speakSentence(card), 250);
   }
   if (step.type === 'speak') setupSpeak(card, it, step, answer);
+  if (step.type === 'type') setupType(card, step, answer);
+}
+
+// 품사 추정: 동사(v) / い형용사(a) / 그 외(n)
+function pos(c) {
+  if (c.kana || !/[\u3040-\u309f]$/.test(c.w)) return 'n';
+  if (/い$/.test(c.w) && !/[きしちにひみりぎじびぴ]い$/.test(c.r.slice(-2))) return 'a';
+  return /[うくすつぬぶむぐる]$/.test(c.w) ? 'v' : 'n';
+}
+// 빈칸 뒤에 이어지는 말(ます/て/た…)이 자연스럽게 붙는 단어끼리
+const tail = c => { const t = parse(c.s); const i = t.findIndex(x => x.tg); const after = t.slice(i).find(x => !x.tg); return after ? after.b[0] : ''; };
+const sameEnding = (a, b) => tail(a) === tail(b);
+function clozeOthers(card) {
+  // 같은 분류·급수의 단어를 우선 (문장에 들어갈 법한 것)
+  const ok = c => c.id !== card.id && targetSurface(c.s) !== targetSurface(card.s) && c.m !== card.m;
+  const P = pos(card);
+  const pools = [
+    CARDS.filter(c => ok(c) && pos(c) === P && c.lv === card.lv && (P === 'v' ? sameEnding(c, card) : c.cat === card.cat && !c.kana)),
+    CARDS.filter(c => ok(c) && pos(c) === P && c.lv === card.lv),
+    CARDS.filter(c => ok(c) && pos(c) === P),
+  ];
+  const out = [];
+  for (const p of pools) for (const c of shuffle(p)) if (out.length < 3 && !out.includes(c)) out.push(c);
+  return out;
+}
+
+function setupType(card, step, answer) {
+  const tin = $('#tin'), prev = $('#tprev');
+  const accept = new Set([normKana(step.answer), normKana(card.r)]);
+  setTimeout(() => tin.focus(), 100);
+  tin.oninput = () => {
+    const k = normKana(tin.value);
+    prev.textContent = /[a-z]/i.test(tin.value) ? k : '\u00a0';
+  };
+  let done = false;
+  const finish = ok => {
+    if (done) return; done = true;
+    tin.disabled = true;
+    tin.classList.add(ok ? 'right' : 'wrong');
+    prev.innerHTML = ok ? '<b class="ok">정답!</b>' : `정답: <b class="ok">${esc(step.answer)}</b>`;
+    if (navigator.vibrate) navigator.vibrate(ok ? 15 : [30, 40, 30]);
+    answer(ok, ok ? 600 : 2000);
+  };
+  $('#tform').onsubmit = e => { e.preventDefault(); if (tin.value.trim()) finish(accept.has(normKana(tin.value))); };
+  $('#tskip').onclick = () => finish(false);
 }
 
 function setupSpeak(card, it, step, answer) {
@@ -728,6 +852,7 @@ function renderSettings(flash) {
       <label>새 단어 급수 <select id="level">${opt('auto', s.level, '쉬운 급수부터')}${LEVELS.filter(l => CARDS.some(c => c.lv === l)).map(l => opt(l, s.level, l + '만')).join('')}</select></label>
       <label>하루 새 단어 <select id="dailyNew">${[5, 10, 15, 20, 30].map(n => opt(n, s.dailyNew, n + '개')).join('')}</select></label>
       <label>음성 속도 <select id="rate">${[[0.7, '느리게'], [0.9, '보통'], [1.05, '빠르게']].map(([v, l]) => opt(v, s.rate, l)).join('')}</select></label>
+      <label>히라가나 직접 입력 문제 (익숙한 단어) <input type="checkbox" id="typing" ${s.typing ? 'checked' : ''}></label>
       <label>소리 내어 읽기 문제 <input type="checkbox" id="speak" ${s.speak ? 'checked' : ''} ${SR ? '' : 'disabled'}></label>
       ${SR ? '' : '<p class="hint">이 브라우저는 음성 인식을 지원하지 않아요.</p>'}
       <label>문제 속 다른 한자에 후리가나 <input type="checkbox" id="furi" ${s.furi ? 'checked' : ''}></label>
@@ -749,7 +874,7 @@ function renderSettings(flash) {
     <section class="card form">
       <button class="btn danger small" id="reset">모든 기록 초기화</button>
     </section>
-    <p class="hint center">단어 ${CARDS.length.toLocaleString()}개 (${levelStats().map(x => x.lv + ' ' + x.total).join(' · ')}) · v3</p>
+    <p class="hint center">단어 ${CARDS.length.toLocaleString()}개 (${levelStats().map(x => x.lv + ' ' + x.total).join(' · ')}) · v4</p>
   </main>
   ${nav('settings')}`;
   bindNav();
@@ -758,6 +883,7 @@ function renderSettings(flash) {
   $('#level').onchange = e => set('level', e.target.value);
   $('#rate').onchange = e => set('rate', +e.target.value);
   $('#speak').onchange = e => set('speak', e.target.checked);
+  $('#typing').onchange = e => set('typing', e.target.checked);
   $('#furi').onchange = e => set('furi', e.target.checked);
   $('#autoplay').onchange = e => set('autoplay', e.target.checked);
   $('#testv').onclick = () => speak('今日もいい天気ですね。');

@@ -230,3 +230,15 @@ b.ok { color: var(--ok); } b.ng { color: var(--ng); }
 .stats div { flex: 1; background: var(--paper); border: 2px solid var(--line); border-radius: 18px; padding: 12px 6px; text-align: center; }
 .stats b { display: block; font-size: 22px; font-family: var(--maru); }
 .stats span { font-size: 12px; color: var(--sub); font-weight: 600; }
+
+/* 빈칸 · 직접 입력 */
+.ko-sent { text-align: center; font-size: 16px; font-weight: 700; background: var(--accent-soft); border-radius: 16px; padding: 10px 14px; margin: 0 0 14px; }
+.blank { display: inline-block; min-width: 2.6em; border-bottom: 3px solid var(--accent); background: var(--butter); border-radius: 8px 8px 0 0; padding: 0 6px; margin: 0 2px; color: var(--accent-dark); font-weight: 700; }
+.opt.kanji { font-family: var(--mincho); font-size: 24px; }
+.typebox { margin-top: auto; }
+.typebox input { width: 100%; font-family: var(--maru); font-size: 24px; text-align: center; padding: 14px; border: 2px solid var(--line); border-radius: 18px; background: var(--paper); outline: none; }
+.typebox input:focus { border-color: var(--accent); }
+.typebox input.right { border-color: var(--ok); background: var(--ok-soft); }
+.typebox input.wrong { border-color: var(--ng); background: var(--ng-soft); animation: shake .3s; }
+.preview { text-align: center; color: var(--sub); font-family: var(--maru); font-size: 16px; min-height: 22px; margin: 8px 0 0; }
+.typebox input::placeholder { font-size: 15px; font-family: var(--sans); color: var(--sub); }
