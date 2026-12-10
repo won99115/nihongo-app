@@ -1,6 +1,6 @@
 // 오프라인 지원: 네트워크 우선, 실패 시 캐시
-const V = 'nihongo-v1';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'data.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+const V = 'nihongo-v2';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'data.js', 'data-n5.js', 'data-n4.js', 'cards.js', 'cat.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(FILES)));

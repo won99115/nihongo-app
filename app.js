@@ -26,7 +26,7 @@ function intervalLabel(days) {
    저장 (localStorage + 영구 저장 요청 + 백업)
    ============================================================ */
 const KEY = 'nihongo-srs-v1';
-const defaultSettings = () => ({ dailyNew: 10, rate: 0.9, speak: true, furi: true, autoplay: true });
+const defaultSettings = () => ({ dailyNew: 10, rate: 0.9, speak: true, furi: true, autoplay: true, level: 'auto' });
 function fresh() {
   return { v: 1, cards: {}, settings: defaultSettings(), log: {}, order: shuffle(CARDS.map(c => c.id)), lastBackup: 0, created: Date.now() };
 }
@@ -108,7 +108,7 @@ function speak(text, rate) {
   speechSynthesis.speak(u);
 }
 const speakSentence = c => speak(surface(c.s));
-const speakWord = c => speak(c.r);
+const speakWord = c => speak(c.kana ? c.w : c.r);
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const canSpeak = () => !!SR && state.settings.speak;
@@ -176,10 +176,12 @@ function readingDistractors(card) {
 }
 
 function pickOthers(card, n, key) {
-  const same = shuffle(CARDS.filter(c => c.id !== card.id && c.cat === card.cat && c[key] !== card[key]));
-  const rest = shuffle(CARDS.filter(c => c.id !== card.id && c.cat !== card.cat && c[key] !== card[key]));
+  const ok = c => c.id !== card.id && c[key] !== card[key];
+  const same = shuffle(CARDS.filter(c => ok(c) && c.cat === card.cat && c.lv === card.lv));
+  const sameLv = shuffle(CARDS.filter(c => ok(c) && c.lv === card.lv));
+  const rest = shuffle(CARDS.filter(ok)).slice(0, 50);
   const out = [];
-  for (const c of [...same.slice(0, 2), ...rest]) if (out.length < n && !out.some(o => o[key] === c[key])) out.push(c);
+  for (const c of [...same.slice(0, 2), ...sameLv.slice(0, 20), ...rest]) if (out.length < n && !out.some(o => o[key] === c[key])) out.push(c);
   return out;
 }
 
@@ -204,6 +206,7 @@ function grade(id, track, correct, ms, wasNew) {
   }
   t.due = today() + LADDER[t.stage];
   t.last = today();
+  if (CARD[id].kana) state.cards[id].r = { ...t };  // 가나로만 된 단어는 읽기 = 뜻
   const L = state.log[today()] || (state.log[today()] = { n: 0, r: 0, ok: 0, ng: 0 });
   correct ? L.ok++ : L.ng++;
   return LADDER[t.stage];
@@ -211,7 +214,7 @@ function grade(id, track, correct, ms, wasNew) {
 
 function dueTracks(id) {
   const c = state.cards[id]; if (!c) return [];
-  return ['m', 'r'].filter(k => c[k].due <= today());
+  return (CARD[id].kana ? ['m'] : ['m', 'r']).filter(k => c[k].due <= today());
 }
 function newTodayCount() { return (state.log[today()] || {}).n || 0; }
 function counts() {
@@ -223,8 +226,23 @@ function counts() {
     if (s >= 6) mastered++; else if (s >= 4) known++; else learning++;
   }
   const newLeft = Math.max(0, state.settings.dailyNew - newTodayCount());
-  const newAvail = state.order.filter(isNewCard).length;
+  const newAvail = newPool().length;
   return { due, learning, known, mastered, newToday: Math.min(newLeft, newAvail), newAvail, studied: Object.keys(state.cards).length };
+}
+// 새 단어 후보: 설정한 급수(자동이면 쉬운 급수부터)
+const LV_RANK = Object.fromEntries(LEVELS.map((l, i) => [l, i]));
+function newPool() {
+  const f = state.settings.level;
+  const ids = state.order.filter(id => isNewCard(id) && (f === 'auto' || CARD[id].lv === f));
+  return ids.sort((a, b) => LV_RANK[CARD[a].lv] - LV_RANK[CARD[b].lv]);
+}
+function levelStats() {
+  return LEVELS.map(lv => {
+    const ids = CARDS.filter(c => c.lv === lv).map(c => c.id);
+    const known = ids.filter(id => { const c = state.cards[id]; return c && Math.min(c.m.stage, c.r.stage) >= 4; }).length;
+    const seen = ids.filter(id => state.cards[id]).length;
+    return { lv, total: ids.length, known, seen };
+  }).filter(x => x.total);
 }
 function streak() {
   let d = today(), n = 0;
@@ -259,10 +277,11 @@ function buildSession(extraNew = 0) {
     if (tr.length) items.push({ id, steps: tr.map(t => ({ track: t, type: stepTypeFor(t, false) })), isNew: false });
   }
   const nNew = extraNew || counts().newToday;
-  const news = state.order.filter(isNewCard).slice(0, nNew);
+  const news = newPool().slice(0, nNew);
   // 새 단어는 복습 사이사이에 섞기
   news.forEach((id, i) => {
-    const it = { id, steps: [{ track: 'm', type: 'meaning' }, { track: 'r', type: 'kana' }], isNew: true };
+    const steps = CARD[id].kana ? [{ track: 'm', type: 'meaning' }] : [{ track: 'm', type: 'meaning' }, { track: 'r', type: 'kana' }];
+    const it = { id, steps, isNew: true };
     const pos = Math.min(items.length, Math.floor((i + 1) * (items.length / (news.length + 1))) + i);
     items.splice(pos, 0, it);
   });
@@ -310,7 +329,7 @@ function finishItem() {
    ============================================================ */
 function nav(active) {
   const b = (k, icon, label) => `<button class="nav-b ${active === k ? 'on' : ''}" data-go="${k}"><span>${icon}</span>${label}</button>`;
-  return `<nav class="nav">${b('home', '📖', '오늘')}${b('words', '🗂️', '단어장')}${b('settings', '⚙️', '설정')}</nav>`;
+  return `<nav class="nav">${b('home', '🐱', '오늘')}${b('words', '📒', '단어장')}${b('settings', '🧶', '설정')}</nav>`;
 }
 function bindNav() {
   app.querySelectorAll('[data-go]').forEach(el => el.onclick = () => ({ home: renderHome, words: renderWords, settings: renderSettings }[el.dataset.go])());
@@ -327,45 +346,56 @@ function renderHome() {
   S = null;
   const c = counts();
   const st = streak();
-  const total = CARDS.length;
-  const pct = Math.round((c.known + c.mastered) / total * 100);
   const daysSinceBackup = state.lastBackup ? Math.floor((Date.now() - state.lastBackup) / DAY) : null;
   const needBackup = c.studied >= 10 && (daysSinceBackup === null || daysSinceBackup >= 7);
   const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent);
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   const todayWork = c.due + c.newToday;
   const d = new Date();
+  const sc = catScene({ done: !todayWork && c.studied > 0 });
+  const lvTarget = state.settings.level === 'auto' ? '쉬운 급수부터' : state.settings.level;
 
   app.innerHTML = `
-  <main class="page">
-    <header class="hd">
-      <div class="date">${d.getMonth() + 1}월 ${d.getDate()}일 · ${'일월화수목금토'[d.getDay()]}요일</div>
-      <h1>今日の日本語</h1>
-      <div class="streak">${st ? `🔥 ${st}일 연속 학습 중` : '오늘부터 시작해 볼까요?'}</div>
+  <main class="page home">
+    <header class="top">
+      <span class="pill">📅 ${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})</span>
+      <span class="pill fire">${st ? `🔥 ${st}일째` : '🌱 첫날'}</span>
     </header>
 
-    <section class="today card">
+    <section class="stage s-${sc.season} t-${sc.time} ${sc.event ? 'e-' + sc.event : ''}">
+      ${particlesHTML(sc.particles)}
+      <div class="bubble"><p class="jp">${sentenceHTML(sc.jp)}</p><p class="ko">${esc(sc.ko)}</p></div>
+      <div class="cat-wrap" id="cat">${catSVG(sc)}</div>
+      <div class="ground"></div>
+    </section>
+
+    <h1 class="logo">今日の<span>日本語</span></h1>
+
+    <section class="today card cute">
       ${todayWork ? `
         <div class="today-row">
-          <div><b>${c.due}</b><span>복습할 단어</span></div>
-          <div><b>${c.newToday}</b><span>새 단어</span></div>
+          <div class="chip-big review"><b>${c.due}</b><span>복습</span></div>
+          <div class="chip-big fresh"><b>${c.newToday}</b><span>새 단어</span></div>
         </div>
-        <button class="btn primary big" id="start">학습 시작</button>
-        <p class="hint">약 ${Math.max(3, Math.round(todayWork * 0.5))}분 · 문장 속에서 뜻과 읽는 법을 확인해요</p>
+        <button class="btn primary big paw" id="start">공부 시작하기 🐾</button>
+        <p class="hint">약 ${Math.max(3, Math.round(todayWork * 0.5))}분 · 새 단어: ${lvTarget}</p>
       ` : `
-        <div class="done-today">🌸 오늘 학습 완료!</div>
-        <p class="hint">복습할 단어가 없어요. 내일 다시 만나요.</p>
+        <div class="done-today">💮 오늘 공부 끝!</div>
+        <p class="hint">복습할 단어가 없어요. 내일 또 만나자냥.</p>
         ${c.newAvail ? `<button class="btn ghost" id="more">새 단어 5개 더 하기</button>` : ''}
       `}
     </section>
 
-    <section class="stats">
-      <div><b>${c.studied}</b><span>만난 단어</span></div>
-      <div><b>${c.known + c.mastered}</b><span>아는 단어</span></div>
-      <div><b>${total}</b><span>전체</span></div>
+    <section class="card cute levels">
+      <h2>급수별 진도</h2>
+      ${levelStats().map(x => `
+        <div class="lv-row">
+          <span class="lv-badge lv-${x.lv}">${x.lv}</span>
+          <div class="lv-bar"><i style="width:${Math.round(x.known / x.total * 100)}%"></i><s style="width:${Math.round(x.seen / x.total * 100)}%"></s></div>
+          <span class="lv-num">${x.known}<small>/${x.total}</small></span>
+        </div>`).join('')}
+      <p class="hint">진한 색: 아는 단어 · 연한 색: 만나 본 단어</p>
     </section>
-    <div class="bar"><i style="width:${pct}%"></i></div>
-    <p class="hint center">일상 단어 ${pct}% 습득</p>
 
     ${needBackup ? `<button class="note warn" data-go="settings">💾 ${daysSinceBackup === null ? '아직 백업한 적이 없어요' : `마지막 백업 ${daysSinceBackup}일 전`} · 탭해서 백업하기</button>` : ''}
     ${isIOS && !standalone ? `<div class="note">📲 Safari 공유 버튼 → <b>홈 화면에 추가</b>로 설치하면 앱처럼 쓰고 기록도 더 안전하게 보관돼요.</div>` : ''}
@@ -374,6 +404,13 @@ function renderHome() {
   bindNav();
   const s = $('#start'); if (s) s.onclick = () => startSession();
   const m = $('#more'); if (m) m.onclick = () => startSession(5);
+  const cat = $('#cat');
+  cat.onclick = () => {
+    const [jp, ko] = CAT_TAPS[Math.floor(Math.random() * CAT_TAPS.length)];
+    $('.bubble').innerHTML = `<p class="jp">${sentenceHTML(jp)}</p><p class="ko">${esc(ko)}</p>`;
+    cat.classList.remove('hop'); void cat.offsetWidth; cat.classList.add('hop');
+    if (navigator.vibrate) navigator.vibrate(10);
+  };
 }
 
 /* ============================================================
@@ -394,7 +431,7 @@ function renderStep() {
   const card = CARD[it.id];
   const furi = state.settings.furi;
   let body = '';
-  const badge = it.isNew ? '<span class="tag new">새 단어</span>' : it.retry ? '<span class="tag retry">다시 한 번</span>' : '<span class="tag">복습</span>';
+  const badge = `<span class="lv-badge sm lv-${card.lv}">${card.lv}</span>` + (it.isNew ? '<span class="tag new">새 단어</span>' : it.retry ? '<span class="tag retry">다시 한 번</span>' : '<span class="tag">복습</span>');
 
   if (step.type === 'meaning') {
     const opts = shuffle([card, ...pickOthers(card, 3, 'm')]);
@@ -522,9 +559,9 @@ function renderFeedback(card, it, sched) {
     <section class="fb">
       <div class="res ${allOk ? 'ok' : 'ng'}">${allOk ? '○' : '×'} ${msg}</div>
       <div class="pic">${card.e}</div>
-      <div class="fb-word"><ruby>${esc(card.w)}<rt>${esc(card.r)}</rt></ruby>
+      <div class="fb-word">${card.kana ? esc(card.w) : `<ruby>${esc(card.w)}<rt>${esc(card.r)}</rt></ruby>`}
         <button class="sp" id="sw" aria-label="단어 듣기">🔊</button></div>
-      <div class="fb-mean">${esc(card.m)}</div>
+      <div class="fb-mean">${esc(card.m)} <span class="lv-badge sm lv-${card.lv}">${card.lv}</span></div>
       <div class="fb-sent">
         <p class="sent">${sentenceHTML(card.s, { furi: true })}</p>
         <p class="tr">${esc(card.t)}</p>
@@ -555,7 +592,11 @@ function renderDone() {
   const c = counts();
   app.innerHTML = `
   <main class="page">
-    <header class="hd"><h1>おつかれさま！</h1><div class="streak">수고했어요 · 🔥 ${streak()}일 연속</div></header>
+    <section class="stage small s-${catScene().season}">
+      <div class="bubble"><p class="jp">おつかれさま！</p><p class="ko">수고했어요 · 🔥 ${streak()}일 연속</p></div>
+      <div class="cat-wrap hop">${catSVG({ ...catScene({ done: true }), pose: 'sit', eyes: 'happy', extra: 'hanamaru', prop: 'yarn' })}</div>
+      <div class="ground"></div>
+    </section>
     <section class="stats">
       <div><b>${S.done.length}</b><span>학습한 단어</span></div>
       <div><b>${ok}</b><span>한 번에 정답</span></div>
@@ -575,43 +616,52 @@ function renderDone() {
 /* ============================================================
    화면: 단어장
    ============================================================ */
-let wordFilter = 'all', hideReading = false;
+let wordFilter = 'all', wordLevel = 'all', wordQuery = '', wordLimit = 150, hideReading = false;
 function renderWords() {
   const filters = [['all', '전체'], ['learning', '학습 중'], ['known', '아는 단어'], ['new', '새 단어']];
+  const q = wordQuery.trim();
   const list = state.order.map(id => CARD[id]).filter(c => {
+    if (wordLevel !== 'all' && c.lv !== wordLevel) return false;
+    if (q && !(c.w.includes(q) || c.r.includes(q) || c.m.includes(q))) return false;
     const lv = cardLevel(c.id).cls;
     if (wordFilter === 'all') return true;
     if (wordFilter === 'known') return lv === 'known' || lv === 'mastered';
     return lv === wordFilter;
   });
-  // 학습 중 → 다음 복습 가까운 순
-  list.sort((a, b) => {
-    const da = cs(a.id) ? Math.min(cs(a.id).m.due, cs(a.id).r.due) : 1e9;
-    const db = cs(b.id) ? Math.min(cs(b.id).m.due, cs(b.id).r.due) : 1e9;
-    return da - db;
-  });
+  const nextOf = c => { const st = cs(c.id); return st ? (c.kana ? st.m.due : Math.min(st.m.due, st.r.due)) : 1e9 + LV_RANK[c.lv]; };
+  list.sort((a, b) => nextOf(a) - nextOf(b));
   const dots = t => `<i class="dots">${[1, 2, 3, 4, 5, 6, 7].map(n => `<b class="${t.stage >= n ? 'on' : ''}"></b>`).join('')}</i>`;
+  const levels = ['all', ...levelStats().map(x => x.lv)];
   app.innerHTML = `
   <main class="page">
-    <header class="hd small"><h1>단어장</h1></header>
+    <header class="hd small"><h1>📒 단어장 <small>${list.length.toLocaleString()}개</small></h1></header>
+    <input class="search" id="q" type="search" placeholder="단어·읽기·뜻 검색" value="${esc(wordQuery)}">
+    <div class="tabs">${levels.map(l => `<button class="${wordLevel === l ? 'on' : ''}" data-l="${l}">${l === 'all' ? '모든 급수' : l}</button>`).join('')}</div>
     <div class="tabs">${filters.map(([k, l]) => `<button class="${wordFilter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
     <label class="toggle"><input type="checkbox" id="hideR" ${hideReading ? 'checked' : ''}> 읽는 법 가리기</label>
-    <ul class="list words">${list.map(c => {
+    <ul class="list words">${list.slice(0, wordLimit).map(c => {
       const st = cs(c.id), lv = cardLevel(c.id);
-      const next = st ? Math.min(st.m.due, st.r.due) : null;
+      const next = st ? nextOf(c) : null;
       return `<li data-id="${esc(c.id)}">
         <span class="emo">${c.e}</span>
-        <span class="w">${hideReading ? esc(c.w) : `<ruby>${esc(c.w)}<rt>${esc(c.r)}</rt></ruby>`}</span>
-        <span class="m">${esc(c.m)}${st ? `<small>뜻 ${dots(st.m)} 읽기 ${dots(st.r)}</small>` : ''}</span>
+        <span class="w">${hideReading || c.kana ? esc(c.w) : `<ruby>${esc(c.w)}<rt>${esc(c.r)}</rt></ruby>`}</span>
+        <span class="m">${esc(c.m)}${st ? `<small>뜻 ${dots(st.m)}${c.kana ? '' : ` 읽기 ${dots(st.r)}`}</small>` : ''}</span>
+        <span class="lv-badge sm lv-${c.lv}">${c.lv}</span>
         <span class="nx ${lv.cls}">${st ? (next <= today() ? '오늘' : fmtDate(next)) : lv.label}</span>
       </li>`;
     }).join('') || '<li class="empty">아직 없어요</li>'}</ul>
+    ${list.length > wordLimit ? `<button class="btn ghost" id="moreW">더 보기 (${(list.length - wordLimit).toLocaleString()}개 남음)</button>` : ''}
   </main>
   ${nav('words')}
   <div class="sheet" id="sheet" hidden></div>`;
   bindNav();
-  app.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { wordFilter = b.dataset.f; renderWords(); });
+  app.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { wordFilter = b.dataset.f; wordLimit = 150; renderWords(); });
+  app.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { wordLevel = b.dataset.l; wordLimit = 150; renderWords(); });
   $('#hideR').onchange = e => { hideReading = e.target.checked; renderWords(); };
+  const qi = $('#q');
+  qi.onchange = () => { wordQuery = qi.value; wordLimit = 150; renderWords(); };
+  qi.onsearch = qi.onchange;
+  const mw = $('#moreW'); if (mw) mw.onclick = () => { wordLimit += 300; const y = scrollY; renderWords(); scrollTo(0, y); };
   app.querySelectorAll('.words li[data-id]').forEach(li => li.onclick = () => openSheet(CARD[li.dataset.id]));
 }
 function openSheet(card) {
@@ -619,8 +669,8 @@ function openSheet(card) {
   const st = cs(card.id);
   sh.innerHTML = `<div class="sheet-in">
     <div class="pic">${card.e}</div>
-    <div class="fb-word"><ruby>${esc(card.w)}<rt>${esc(card.r)}</rt></ruby> <button class="sp" id="sw">🔊</button></div>
-    <div class="fb-mean">${esc(card.m)}</div>
+    <div class="fb-word">${card.kana ? esc(card.w) : `<ruby>${esc(card.w)}<rt>${esc(card.r)}</rt></ruby>`} <button class="sp" id="sw">🔊</button></div>
+    <div class="fb-mean">${esc(card.m)} <span class="lv-badge sm lv-${card.lv}">${card.lv}</span></div>
     <div class="fb-sent"><p class="sent">${sentenceHTML(card.s)}</p><p class="tr">${esc(card.t)}</p>
       <button class="btn ghost small" id="ss">🔊 문장 듣기</button></div>
     ${st ? `<p class="hint center">뜻: 정답 ${st.m.ok} · 오답 ${st.m.ng} · 다음 ${fmtDate(st.m.due)}<br>읽기: 정답 ${st.r.ok} · 오답 ${st.r.ng} · 다음 ${fmtDate(st.r.due)}</p>` : ''}
@@ -675,6 +725,7 @@ function renderSettings(flash) {
     <header class="hd small"><h1>설정</h1></header>
     ${flash ? `<div class="note ok">${esc(flash)}</div>` : ''}
     <section class="card form">
+      <label>새 단어 급수 <select id="level">${opt('auto', s.level, '쉬운 급수부터')}${LEVELS.filter(l => CARDS.some(c => c.lv === l)).map(l => opt(l, s.level, l + '만')).join('')}</select></label>
       <label>하루 새 단어 <select id="dailyNew">${[5, 10, 15, 20, 30].map(n => opt(n, s.dailyNew, n + '개')).join('')}</select></label>
       <label>음성 속도 <select id="rate">${[[0.7, '느리게'], [0.9, '보통'], [1.05, '빠르게']].map(([v, l]) => opt(v, s.rate, l)).join('')}</select></label>
       <label>소리 내어 읽기 문제 <input type="checkbox" id="speak" ${s.speak ? 'checked' : ''} ${SR ? '' : 'disabled'}></label>
@@ -698,12 +749,13 @@ function renderSettings(flash) {
     <section class="card form">
       <button class="btn danger small" id="reset">모든 기록 초기화</button>
     </section>
-    <p class="hint center">일상 단어 ${CARDS.length}개 · v1</p>
+    <p class="hint center">단어 ${CARDS.length.toLocaleString()}개 (${levelStats().map(x => x.lv + ' ' + x.total).join(' · ')}) · v2</p>
   </main>
   ${nav('settings')}`;
   bindNav();
   const set = (k, v) => { state.settings[k] = v; save(); };
   $('#dailyNew').onchange = e => set('dailyNew', +e.target.value);
+  $('#level').onchange = e => set('level', e.target.value);
   $('#rate').onchange = e => set('rate', +e.target.value);
   $('#speak').onchange = e => set('speak', e.target.checked);
   $('#furi').onchange = e => set('furi', e.target.checked);
